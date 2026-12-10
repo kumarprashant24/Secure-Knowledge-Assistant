@@ -1,0 +1,70 @@
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_DB: secure_knowledge
+      POSTGRES_USER: ska
+      POSTGRES_PASSWORD: ska_password
+    ports:
+      - '5432:5432'
+    volumes:
+      - ska_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ska -d secure_knowledge']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  migrate:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://ska:ska_password@db:5432/secure_knowledge
+      NODE_ENV: production
+    command: ['npx', 'tsx', 'scripts/migrate.ts']
+    restart: 'no'
+
+  seed:
+    build: .
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      DATABASE_URL: postgresql://ska:ska_password@db:5432/secure_knowledge
+    command: ['npx', 'tsx', 'scripts/seed.ts']
+    restart: 'no'
+
+  ingest:
+    build: .
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+    environment:
+      DATABASE_URL: postgresql://ska:ska_password@db:5432/secure_knowledge
+      EMBEDDING_PROVIDER: mock
+      EMBEDDING_DIMENSION: 384
+    command: ['npx', 'tsx', 'scripts/ingest-sample-docs.ts']
+    restart: 'no'
+
+  api:
+    build: .
+    depends_on:
+      ingest:
+        condition: service_completed_successfully
+    environment:
+      DATABASE_URL: postgresql://ska:ska_password@db:5432/secure_knowledge
+      PORT: 3000
+      MCP_PORT: 3001
+      EMBEDDING_PROVIDER: mock
+      LLM_PROVIDER: anthropic
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      LOG_LEVEL: info
+    ports:
+      - '3000:3000'
+      - '3001:3001'
+    command: ['node', 'dist/index.js']
+
+volumes:
+  ska_pg_data:
